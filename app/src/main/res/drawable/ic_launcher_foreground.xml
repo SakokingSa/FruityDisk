@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer citrus-disk body (Mango / Citrus) -->
+    <path
+        android:fillColor="#FF7A1A"
+        android:pathData="M54,28 A26,26 0 1,1 53.99,28 Z" />
+    <!-- Inner platter ring -->
+    <path
+        android:fillColor="#FFF7EB"
+        android:pathData="M54,34 A20,20 0 1,1 53.99,34 Z" />
+    <!-- Fruity slice segments (Strawberry, Kiwi, Blueberry, Lemon) -->
+    <path
+        android:fillColor="#E53935"
+        android:pathData="M54,37 A17,17 0 0,1 70,48 L54,54 Z" />
+    <path
+        android:fillColor="#6D9827"
+        android:pathData="M70,48 A17,17 0 0,1 64,68 L54,54 Z" />
+    <path
+        android:fillColor="#4F46E5"
+        android:pathData="M64,68 A17,17 0 0,1 44,68 L54,54 Z" />
+    <path
+        android:fillColor="#F59E0B"
+        android:pathData="M44,68 A17,17 0 0,1 38,48 L54,54 Z" />
+    <path
+        android:fillColor="#FF7A1A"
+        android:pathData="M38,48 A17,17 0 0,1 54,37 L54,54 Z" />
+    <!-- Center hub -->
+    <path
+        android:fillColor="#FFF7EB"
+        android:pathData="M54,48 A6,6 0 1,1 53.99,48 Z" />
+    <path
+        android:fillColor="#70390E"
+        android:pathData="M54,51 A3,3 0 1,1 53.99,51 Z" />
+    <!-- Stem -->
+    <path
+        android:fillColor="#70390E"
+        android:pathData="M53,20 C54,20 55.5,23 56,28 L52.5,28 C52,23 52,20 53,20 Z" />
+    <!-- Leaf -->
+    <path
+        android:fillColor="#7FAE2E"
+        android:pathData="M56,24 C62,17 71,18 75,20 C70,26 62,28 56,25 Z" />
+</vector>
