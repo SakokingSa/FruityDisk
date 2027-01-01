@@ -22,6 +22,8 @@ import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PieChart
@@ -67,8 +69,10 @@ fun DashboardScreen(
     onOpenRam: () -> Unit,
     onOpenDebloater: () -> Unit,
     onOpenPrivacy: () -> Unit,
+    onOpenDns: () -> Unit,
     onOpenMonitor: () -> Unit,
-    onOpenThemes: () -> Unit
+    onOpenThemes: () -> Unit,
+    onOpenHistory: () -> Unit
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -324,6 +328,14 @@ fun DashboardScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 QuickActionTile(
+                    title = "DNS Ad-Block",
+                    subtitle = "AdGuard DNS toggle & more",
+                    icon = Icons.Outlined.Dns,
+                    tint = Color(0xFF0284C7),
+                    modifier = Modifier.weight(1f),
+                    onClick = onOpenDns
+                )
+                QuickActionTile(
                     title = "Monitor",
                     subtitle = "Live RAM & battery",
                     icon = Icons.Outlined.Speed,
@@ -331,6 +343,14 @@ fun DashboardScreen(
                     modifier = Modifier.weight(1f),
                     onClick = onOpenMonitor
                 )
+            }
+        }
+
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 QuickActionTile(
                     title = "Themes & Glass",
                     subtitle = "16 fruit themes + wallpaper",
@@ -338,6 +358,14 @@ fun DashboardScreen(
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.weight(1f),
                     onClick = onOpenThemes
+                )
+                QuickActionTile(
+                    title = "History",
+                    subtitle = "Past cleanups & logs",
+                    icon = Icons.Outlined.History,
+                    tint = MangoPalette.Success,
+                    modifier = Modifier.weight(1f),
+                    onClick = onOpenHistory
                 )
             }
         }

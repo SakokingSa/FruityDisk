@@ -19,11 +19,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -58,9 +60,14 @@ import com.example.mangodisk.storage.model.RiskLevel
 import com.example.mangodisk.ui.components.ConfirmDeleteDialog
 import com.example.mangodisk.ui.components.DeletingProgressDialog
 import com.example.mangodisk.ui.components.EmptyStateView
+import com.example.mangodisk.ui.components.FileThumbnail
 import com.example.mangodisk.ui.components.GlassCard
+import com.example.mangodisk.ui.components.MediaKind
+import com.example.mangodisk.ui.components.MediaPreviewDialog
 import com.example.mangodisk.ui.components.PermissionBanner
+import com.example.mangodisk.ui.components.PreviewTarget
 import com.example.mangodisk.ui.components.RiskBadge
+import com.example.mangodisk.ui.components.detectMediaKind
 import com.example.mangodisk.ui.theme.MangoPalette
 import kotlinx.coroutines.launch
 
@@ -68,11 +75,13 @@ import kotlinx.coroutines.launch
 fun CleanupScreen(
     scanner: StorageScanner,
     initialSubTab: Int,
+    navToken: Int,
     hasStorageAccess: Boolean,
     onRequestStorageAccess: () -> Unit,
+    onShowMessage: (String) -> Unit,
     onCleanupCompleted: suspend (action: String, category: String, count: Int, freedBytes: Long, failed: Int) -> Unit
 ) {
-    var selectedTab by remember(initialSubTab) { mutableStateOf(initialSubTab) }
+    var selectedTab by remember(initialSubTab, navToken) { mutableStateOf(initialSubTab) }
     val tabs = listOf("Deep Cleanup", "Large Files", "Duplicates")
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -97,9 +106,9 @@ fun CleanupScreen(
         }
 
         when (selectedTab) {
-            0 -> DeepCleanupTab(scanner, onCleanupCompleted)
-            1 -> LargeFilesTab(scanner, onCleanupCompleted)
-            2 -> DuplicatesTab(scanner, onCleanupCompleted)
+            0 -> DeepCleanupTab(scanner, onShowMessage, onCleanupCompleted)
+            1 -> LargeFilesTab(scanner, onShowMessage, onCleanupCompleted)
+            2 -> DuplicatesTab(scanner, onShowMessage, onCleanupCompleted)
         }
     }
 }
@@ -107,6 +116,7 @@ fun CleanupScreen(
 @Composable
 private fun DeepCleanupTab(
     scanner: StorageScanner,
+    onShowMessage: (String) -> Unit,
     onCleanupCompleted: suspend (String, String, Int, Long, Int) -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -116,6 +126,7 @@ private fun DeepCleanupTab(
     var filterCategory by remember { mutableStateOf<CleanupCategory?>(null) }
     val selected = remember { mutableStateMapOf<String, Boolean>() }
     var showConfirm by remember { mutableStateOf(false) }
+    var previewItem by remember { mutableStateOf<CleanupItem?>(null) }
     var deleteProgress by remember { mutableStateOf<DeleteProgress?>(null) }
 
     fun runScan() {
@@ -141,6 +152,19 @@ private fun DeepCleanupTab(
     val selectedBytes = selectedItems.sumOf { it.sizeBytes }
 
     deleteProgress?.let { DeletingProgressDialog(it) }
+
+    previewItem?.let { item ->
+        MediaPreviewDialog(
+            target = PreviewTarget(
+                path = item.path,
+                name = item.name,
+                isDirectory = item.isDirectory,
+                sizeBytes = item.sizeBytes
+            ),
+            onDismiss = { previewItem = null },
+            onShowMessage = onShowMessage
+        )
+    }
 
     if (showConfirm) {
         ConfirmDeleteDialog(
@@ -251,6 +275,17 @@ private fun DeepCleanupTab(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Checkbox(checked = checked, onCheckedChange = { selected[item.path] = it })
+                            val itemKind = remember(item.path, item.isDirectory) {
+                                detectMediaKind(item.path, item.isDirectory)
+                            }
+                            if (itemKind == MediaKind.PHOTO || itemKind == MediaKind.VIDEO) {
+                                FileThumbnail(
+                                    path = item.path,
+                                    isDirectory = item.isDirectory,
+                                    modifier = Modifier.clickable { previewItem = item }
+                                )
+                                Spacer(Modifier.width(8.dp))
+                            }
                             Column(modifier = Modifier.weight(1f)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(
@@ -272,12 +307,20 @@ private fun DeepCleanupTab(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            Spacer(Modifier.width(8.dp))
+                            Spacer(Modifier.width(4.dp))
                             Text(
                                 text = FormatUtils.formatBytes(item.sizeBytes),
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold
                             )
+                            if (item.isDirectory || itemKind == MediaKind.PHOTO || itemKind == MediaKind.VIDEO) {
+                                IconButton(onClick = { previewItem = item }) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Visibility,
+                                        contentDescription = "Preview"
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -297,6 +340,7 @@ private fun DeepCleanupTab(
 @Composable
 private fun LargeFilesTab(
     scanner: StorageScanner,
+    onShowMessage: (String) -> Unit,
     onCleanupCompleted: suspend (String, String, Int, Long, Int) -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -306,6 +350,7 @@ private fun LargeFilesTab(
     var isScanning by remember { mutableStateOf(false) }
     val selected = remember { mutableStateMapOf<String, Boolean>() }
     var showConfirm by remember { mutableStateOf(false) }
+    var previewFile by remember { mutableStateOf<FileEntry?>(null) }
     var deleteProgress by remember { mutableStateOf<DeleteProgress?>(null) }
 
     fun runScan(thresholdMb: Long) {
@@ -323,6 +368,19 @@ private fun LargeFilesTab(
     val selectedBytes = selectedFiles.sumOf { it.sizeBytes }
 
     deleteProgress?.let { DeletingProgressDialog(it) }
+
+    previewFile?.let { f ->
+        MediaPreviewDialog(
+            target = PreviewTarget(
+                path = f.path,
+                name = f.name,
+                isDirectory = false,
+                sizeBytes = f.sizeBytes
+            ),
+            onDismiss = { previewFile = null },
+            onShowMessage = onShowMessage
+        )
+    }
 
     if (showConfirm) {
         ConfirmDeleteDialog(
@@ -393,6 +451,12 @@ private fun LargeFilesTab(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Checkbox(checked = checked, onCheckedChange = { selected[f.path] = it })
+                            FileThumbnail(
+                                path = f.path,
+                                isDirectory = false,
+                                modifier = Modifier.clickable { previewFile = f }
+                            )
+                            Spacer(Modifier.width(8.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = f.name,
@@ -409,13 +473,19 @@ private fun LargeFilesTab(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            Spacer(Modifier.width(8.dp))
+                            Spacer(Modifier.width(4.dp))
                             Text(
                                 text = FormatUtils.formatBytes(f.sizeBytes),
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary
                             )
+                            IconButton(onClick = { previewFile = f }) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Visibility,
+                                    contentDescription = "Preview"
+                                )
+                            }
                         }
                     }
                 }
@@ -435,6 +505,7 @@ private fun LargeFilesTab(
 @Composable
 private fun DuplicatesTab(
     scanner: StorageScanner,
+    onShowMessage: (String) -> Unit,
     onCleanupCompleted: suspend (String, String, Int, Long, Int) -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -443,6 +514,7 @@ private fun DuplicatesTab(
     var hasScanned by remember { mutableStateOf(false) }
     val selected = remember { mutableStateMapOf<String, Boolean>() }
     var showConfirm by remember { mutableStateOf(false) }
+    var previewFile by remember { mutableStateOf<FileEntry?>(null) }
     var deleteProgress by remember { mutableStateOf<DeleteProgress?>(null) }
 
     fun runScan() {
@@ -471,6 +543,19 @@ private fun DuplicatesTab(
     val selectedBytes = selectedFiles.sumOf { it.sizeBytes }
 
     deleteProgress?.let { DeletingProgressDialog(it) }
+
+    previewFile?.let { f ->
+        MediaPreviewDialog(
+            target = PreviewTarget(
+                path = f.path,
+                name = f.name,
+                isDirectory = false,
+                sizeBytes = f.sizeBytes
+            ),
+            onDismiss = { previewFile = null },
+            onShowMessage = onShowMessage
+        )
+    }
 
     if (showConfirm) {
         ConfirmDeleteDialog(
@@ -577,6 +662,13 @@ private fun DuplicatesTab(
                                         checked = checked,
                                         onCheckedChange = { selected[file.path] = it }
                                     )
+                                    FileThumbnail(
+                                        path = file.path,
+                                        isDirectory = false,
+                                        size = 34.dp,
+                                        modifier = Modifier.clickable { previewFile = file }
+                                    )
+                                    Spacer(Modifier.width(8.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = if (idx == 0) "${file.name} (oldest)" else file.name,
@@ -591,6 +683,12 @@ private fun DuplicatesTab(
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    IconButton(onClick = { previewFile = file }) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Visibility,
+                                            contentDescription = "Preview"
                                         )
                                     }
                                 }

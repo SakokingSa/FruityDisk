@@ -48,6 +48,25 @@ class PrivilegePreferences(context: Context) {
     fun saveMode(mode: PrivilegeMode) {
         prefs.edit().putString("mode", mode.name).apply()
     }
+
+    fun loadUpdateReminderEnabled(): Boolean =
+        prefs.getBoolean(KEY_SHOW_UPDATE_REMINDER, true)
+
+    fun saveUpdateReminderEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SHOW_UPDATE_REMINDER, enabled).apply()
+    }
+
+    fun loadDontShowUpdateAgain(): Boolean =
+        prefs.getBoolean(KEY_DONT_SHOW_UPDATE_AGAIN, false)
+
+    fun saveDontShowUpdateAgain(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_DONT_SHOW_UPDATE_AGAIN, enabled).apply()
+    }
+
+    companion object {
+        private const val KEY_SHOW_UPDATE_REMINDER = "show_update_reminder"
+        private const val KEY_DONT_SHOW_UPDATE_AGAIN = "dont_show_update_again"
+    }
 }
 
 class ElevatedExecutor(
@@ -108,5 +127,20 @@ class ElevatedExecutor(
             return CommandResult(-1, "", "Invalid package name")
         }
         return runShell(mode, "am force-stop $pkg")
+    }
+
+    suspend fun setPrivateDnsHostname(mode: PrivilegeMode, hostname: String): CommandResult {
+        val clean = hostname.trim().lowercase()
+        // Strict allowlist validation ([a-z0-9.-] only) prevents shell command injection
+        if (!DnsRepository.isValidHostname(clean)) {
+            return CommandResult(-1, "", "Invalid DNS hostname")
+        }
+        val specRes = runShell(mode, "settings put global private_dns_specifier $clean")
+        if (!specRes.isSuccess) return specRes
+        return runShell(mode, "settings put global private_dns_mode hostname")
+    }
+
+    suspend fun resetPrivateDns(mode: PrivilegeMode): CommandResult {
+        return runShell(mode, "settings put global private_dns_mode opportunistic")
     }
 }

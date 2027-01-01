@@ -17,9 +17,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -44,8 +43,11 @@ import com.example.mangodisk.storage.model.FolderAnalysisNode
 import com.example.mangodisk.ui.components.ConfirmDeleteDialog
 import com.example.mangodisk.ui.components.DeletingProgressDialog
 import com.example.mangodisk.ui.components.EmptyStateView
+import com.example.mangodisk.ui.components.FileThumbnail
 import com.example.mangodisk.ui.components.GlassCard
+import com.example.mangodisk.ui.components.MediaPreviewDialog
 import com.example.mangodisk.ui.components.PermissionBanner
+import com.example.mangodisk.ui.components.PreviewTarget
 import com.example.mangodisk.ui.components.TreemapItem
 import com.example.mangodisk.ui.components.TreemapView
 import com.example.mangodisk.ui.theme.MangoPalette
@@ -57,6 +59,7 @@ fun AnalysisScreen(
     scanner: StorageScanner,
     hasStorageAccess: Boolean,
     onRequestStorageAccess: () -> Unit,
+    onShowMessage: (String) -> Unit,
     onDeleteCompleted: suspend (String, String, Int, Long, Int) -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -65,6 +68,7 @@ fun AnalysisScreen(
     var nodes by remember { mutableStateOf<List<FolderAnalysisNode>>(emptyList()) }
     var isLoading by remember { mutableStateOf(false) }
     var deleteCandidate by remember { mutableStateOf<FolderAnalysisNode?>(null) }
+    var previewCandidate by remember { mutableStateOf<FolderAnalysisNode?>(null) }
     var deleteProgress by remember { mutableStateOf<DeleteProgress?>(null) }
 
     fun load(path: String) {
@@ -82,6 +86,21 @@ fun AnalysisScreen(
     val totalBytes = nodes.sumOf { it.sizeBytes }.coerceAtLeast(1L)
 
     deleteProgress?.let { DeletingProgressDialog(it) }
+
+    previewCandidate?.let { target ->
+        MediaPreviewDialog(
+            target = PreviewTarget(
+                path = target.path,
+                name = target.name,
+                isDirectory = target.isDirectory,
+                sizeBytes = target.sizeBytes
+            ),
+            onDismiss = { previewCandidate = null },
+            onOpenFolder = { folderPath -> currentPath = folderPath },
+            onDelete = { deleteCandidate = target },
+            onShowMessage = onShowMessage
+        )
+    }
 
     deleteCandidate?.let { target ->
         ConfirmDeleteDialog(
@@ -164,8 +183,12 @@ fun AnalysisScreen(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 onItemClick = { clicked ->
                     val target = nodes.firstOrNull { it.path == clicked.id }
-                    if (target != null && target.isDirectory) {
-                        currentPath = target.path
+                    if (target != null) {
+                        if (target.isDirectory) {
+                            currentPath = target.path
+                        } else {
+                            previewCandidate = target
+                        }
                     }
                 }
             )
@@ -190,16 +213,22 @@ fun AnalysisScreen(
                     GlassCard(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable(enabled = node.isDirectory) { currentPath = node.path },
+                            .clickable {
+                                if (node.isDirectory) {
+                                    currentPath = node.path
+                                } else {
+                                    previewCandidate = node
+                                }
+                            },
                         shape = RoundedCornerShape(12.dp)
                     ) {
                         Column(modifier = Modifier.padding(12.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = if (node.isDirectory) Icons.Outlined.Folder else Icons.AutoMirrored.Outlined.InsertDriveFile,
-                                    contentDescription = null,
-                                    tint = color,
-                                    modifier = Modifier.size(22.dp)
+                                FileThumbnail(
+                                    path = node.path,
+                                    isDirectory = node.isDirectory,
+                                    size = 38.dp,
+                                    tint = color
                                 )
                                 Spacer(Modifier.width(10.dp))
                                 Column(modifier = Modifier.weight(1f)) {
@@ -225,6 +254,14 @@ fun AnalysisScreen(
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold
                                 )
+                                IconButton(onClick = { previewCandidate = node }) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Visibility,
+                                        contentDescription = "Preview",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                                 IconButton(onClick = { deleteCandidate = node }) {
                                     Icon(
                                         imageVector = Icons.Outlined.DeleteOutline,

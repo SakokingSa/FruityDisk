@@ -26,6 +26,15 @@ import java.util.Locale
 
 class StorageScanner(private val context: Context) {
 
+    companion object {
+        private const val DEBUG_TAG = "FruityDisk-Scanner"
+
+        fun onLog(section: String, message: String) {
+            // DEBUG: write to Android log — removable before release
+            android.util.Log.d(DEBUG_TAG, "$section: $message")
+        }
+    }
+
     val rootStorage: File
         get() = Environment.getExternalStorageDirectory()
 
@@ -80,6 +89,8 @@ class StorageScanner(private val context: Context) {
 
     suspend fun getStorageOverview(): StorageOverview = withContext(Dispatchers.IO) {
         val (total, free, source) = readDiskStats()
+        // DEBUG: log disk stats so we can troubleshoot scan size mismatches
+        onLog("getStorageOverview", "total=$total free=$free source=$source")
         val used = (total - free).coerceAtLeast(0L)
 
         val images = queryMediaSize(MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
@@ -499,6 +510,7 @@ class StorageScanner(private val context: Context) {
     }
 
     private fun computeSha256(file: File, maxBytes: Long): String? {
+        if (!file.exists() || !file.isFile) return null
         return try {
             val digest = MessageDigest.getInstance("SHA-256")
             FileInputStream(file).use { input ->
@@ -513,7 +525,8 @@ class StorageScanner(private val context: Context) {
                 }
             }
             digest.digest().joinToString("") { "%02x".format(it) }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            android.util.Log.e("StorageScanner", "SHA-256 hash failed for ${file.absolutePath}", e)
             null
         }
     }

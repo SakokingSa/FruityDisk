@@ -1,6 +1,8 @@
 package com.example.mangodisk
 
 import android.Manifest
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -8,6 +10,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -17,6 +20,8 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PieChart
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -27,6 +32,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -58,6 +64,7 @@ import com.example.mangodisk.data.ShizukuManager
 import com.example.mangodisk.data.SystemMonitorRepository
 import com.example.mangodisk.data.ThemePreferences
 import com.example.mangodisk.data.ThemeSettings
+import com.example.mangodisk.data.UpdaterRepository
 import com.example.mangodisk.storage.FormatUtils
 import com.example.mangodisk.storage.PermissionHelper
 import com.example.mangodisk.storage.StorageScanner
@@ -93,6 +100,8 @@ class MainActivity : ComponentActivity() {
         setContent {
             var themeSettings by remember { mutableStateOf(themePrefs.load()) }
             var privilegeMode by remember { mutableStateOf(privilegePrefs.loadMode()) }
+            var updateReminderEnabled by remember { mutableStateOf(privilegePrefs.loadUpdateReminderEnabled()) }
+            var dontShowUpdateAgain by remember { mutableStateOf(privilegePrefs.loadDontShowUpdateAgain()) }
 
             MangoDiskTheme(settings = themeSettings) {
                 FruityDiskRoot(
@@ -107,6 +116,8 @@ class MainActivity : ComponentActivity() {
                     executor = executor,
                     privilegeMode = privilegeMode,
                     themeSettings = themeSettings,
+                    updateReminderEnabled = updateReminderEnabled,
+                    dontShowUpdateAgain = dontShowUpdateAgain,
                     onUpdatePrivilegeMode = { next ->
                         privilegeMode = next
                         privilegePrefs.saveMode(next)
@@ -114,6 +125,14 @@ class MainActivity : ComponentActivity() {
                     onUpdateTheme = { next ->
                         themeSettings = next
                         themePrefs.save(next)
+                    },
+                    onSetUpdateReminderEnabled = { enabled ->
+                        updateReminderEnabled = enabled
+                        privilegePrefs.saveUpdateReminderEnabled(enabled)
+                    },
+                    onSetDontShowUpdateAgain = { silenced ->
+                        dontShowUpdateAgain = silenced
+                        privilegePrefs.saveDontShowUpdateAgain(silenced)
                     }
                 )
             }
@@ -142,8 +161,12 @@ private fun FruityDiskRoot(
     executor: ElevatedExecutor,
     privilegeMode: PrivilegeMode,
     themeSettings: ThemeSettings,
+    updateReminderEnabled: Boolean,
+    dontShowUpdateAgain: Boolean,
     onUpdatePrivilegeMode: (PrivilegeMode) -> Unit,
-    onUpdateTheme: (ThemeSettings) -> Unit
+    onUpdateTheme: (ThemeSettings) -> Unit,
+    onSetUpdateReminderEnabled: (Boolean) -> Unit,
+    onSetDontShowUpdateAgain: (Boolean) -> Unit
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -153,7 +176,9 @@ private fun FruityDiskRoot(
 
     var currentTab by remember { mutableIntStateOf(0) }
     var cleanupSubTab by remember { mutableIntStateOf(0) }
+    var cleanupNavToken by remember { mutableIntStateOf(0) }
     var toolsSubTab by remember { mutableIntStateOf(0) }
+    var toolsNavToken by remember { mutableIntStateOf(0) }
 
     var hasStorageAccess by remember { mutableStateOf(PermissionHelper.hasStorageAccess(context)) }
     var hasUsageAccess by remember { mutableStateOf(PermissionHelper.hasUsageStatsAccess(context)) }
@@ -161,6 +186,7 @@ private fun FruityDiskRoot(
     var overview by remember { mutableStateOf<StorageOverview?>(null) }
     var isOverviewLoading by remember { mutableStateOf(false) }
     var history by remember { mutableStateOf<List<OperationRecord>>(emptyList()) }
+    var availableUpdate by remember { mutableStateOf<UpdaterRepository.UpdateCheckResult.UpdateAvailable?>(null) }
 
     val legacyPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -203,6 +229,12 @@ private fun FruityDiskRoot(
     LaunchedEffect(Unit) {
         history = historyStore.load()
         refreshOverview()
+        if (updateReminderEnabled && !dontShowUpdateAgain) {
+            val result = UpdaterRepository.checkForUpdate(context)
+            if (result is UpdaterRepository.UpdateCheckResult.UpdateAvailable) {
+                availableUpdate = result
+            }
+        }
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -225,6 +257,54 @@ private fun FruityDiskRoot(
         "Tools" to Icons.Outlined.Build
     )
 
+    availableUpdate?.let { update ->
+        AlertDialog(
+            onDismissRequest = { availableUpdate = null },
+            title = { Text("Update Available") },
+            text = {
+                Text(
+                    "FruityDisk ${update.release.tagName} is available on GitHub " +
+                        "(you are on v${update.currentVersion}).\n\n" +
+                        "You can also turn off update reminders anytime in Tools → Themes."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val url = update.release.htmlUrl
+                        availableUpdate = null
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        }.onFailure {
+                            scope.launch { snackbarHostState.showSnackbar("No browser available to open release link") }
+                        }
+                    }
+                ) {
+                    Text("Download")
+                }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(
+                        onClick = {
+                            onSetDontShowUpdateAgain(true)
+                            availableUpdate = null
+                            scope.launch { snackbarHostState.showSnackbar("Update reminders turned off") }
+                        }
+                    ) {
+                        Text("Don't remind me")
+                    }
+                    TextButton(onClick = { availableUpdate = null }) {
+                        Text("Later")
+                    }
+                }
+            }
+        )
+    }
+
     GlassBackdrop {
         Scaffold(
             containerColor = Color.Transparent,
@@ -242,10 +322,10 @@ private fun FruityDiskRoot(
                         )
                     },
                     actions = {
-                        IconButton(onClick = { toolsSubTab = 5; currentTab = 3 }) {
+                        IconButton(onClick = { toolsSubTab = 6; toolsNavToken++; currentTab = 3 }) {
                             Icon(Icons.Outlined.Palette, contentDescription = "Themes & Glass")
                         }
-                        IconButton(onClick = { toolsSubTab = 7; currentTab = 3 }) {
+                        IconButton(onClick = { toolsSubTab = 8; toolsNavToken++; currentTab = 3 }) {
                             Icon(Icons.Outlined.Info, contentDescription = "Credits & About")
                         }
                     },
@@ -284,23 +364,27 @@ private fun FruityDiskRoot(
                         totalFreedBytes = history.sumOf { it.freedBytes },
                         onRequestStorageAccess = ::requestStorageAccess,
                         onRefresh = ::refreshOverview,
-                        onOpenDeepCleanup = { cleanupSubTab = 0; currentTab = 1 },
-                        onOpenLargeFiles = { cleanupSubTab = 1; currentTab = 1 },
-                        onOpenDuplicates = { cleanupSubTab = 2; currentTab = 1 },
+                        onOpenDeepCleanup = { cleanupSubTab = 0; cleanupNavToken++; currentTab = 1 },
+                        onOpenLargeFiles = { cleanupSubTab = 1; cleanupNavToken++; currentTab = 1 },
+                        onOpenDuplicates = { cleanupSubTab = 2; cleanupNavToken++; currentTab = 1 },
                         onOpenAnalysis = { currentTab = 2 },
-                        onOpenApps = { toolsSubTab = 0; currentTab = 3 },
-                        onOpenRam = { toolsSubTab = 1; currentTab = 3 },
-                        onOpenDebloater = { toolsSubTab = 2; currentTab = 3 },
-                        onOpenPrivacy = { toolsSubTab = 3; currentTab = 3 },
-                        onOpenMonitor = { toolsSubTab = 4; currentTab = 3 },
-                        onOpenThemes = { toolsSubTab = 5; currentTab = 3 }
+                        onOpenApps = { toolsSubTab = 0; toolsNavToken++; currentTab = 3 },
+                        onOpenRam = { toolsSubTab = 1; toolsNavToken++; currentTab = 3 },
+                        onOpenDebloater = { toolsSubTab = 2; toolsNavToken++; currentTab = 3 },
+                        onOpenPrivacy = { toolsSubTab = 3; toolsNavToken++; currentTab = 3 },
+                        onOpenDns = { toolsSubTab = 4; toolsNavToken++; currentTab = 3 },
+                        onOpenMonitor = { toolsSubTab = 5; toolsNavToken++; currentTab = 3 },
+                        onOpenThemes = { toolsSubTab = 6; toolsNavToken++; currentTab = 3 },
+                        onOpenHistory = { toolsSubTab = 7; toolsNavToken++; currentTab = 3 }
                     )
 
                     1 -> CleanupScreen(
                         scanner = scanner,
                         initialSubTab = cleanupSubTab,
+                        navToken = cleanupNavToken,
                         hasStorageAccess = hasStorageAccess,
                         onRequestStorageAccess = ::requestStorageAccess,
+                        onShowMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
                         onCleanupCompleted = ::recordAndNotify
                     )
 
@@ -308,11 +392,13 @@ private fun FruityDiskRoot(
                         scanner = scanner,
                         hasStorageAccess = hasStorageAccess,
                         onRequestStorageAccess = ::requestStorageAccess,
+                        onShowMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
                         onDeleteCompleted = ::recordAndNotify
                     )
 
                     3 -> ToolsScreen(
                         initialSubTab = toolsSubTab,
+                        navToken = toolsNavToken,
                         scanner = scanner,
                         appRepo = appRepo,
                         ramRepo = ramRepo,
@@ -325,8 +411,13 @@ private fun FruityDiskRoot(
                         history = history,
                         themeSettings = themeSettings,
                         hasUsageAccess = hasUsageAccess,
+                        updateReminderEnabled = updateReminderEnabled,
+                        dontShowUpdateAgain = dontShowUpdateAgain,
                         onUpdatePrivilegeMode = onUpdatePrivilegeMode,
                         onUpdateTheme = onUpdateTheme,
+                        onSetUpdateReminderEnabled = onSetUpdateReminderEnabled,
+                        onSetDontShowUpdateAgain = onSetDontShowUpdateAgain,
+                        onUpdateFound = { availableUpdate = it },
                         onRequestUsageAccess = {
                             context.startActivity(PermissionHelper.createUsageAccessIntent())
                         },

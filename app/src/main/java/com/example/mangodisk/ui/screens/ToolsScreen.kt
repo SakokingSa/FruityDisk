@@ -37,13 +37,16 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.ContentPasteOff
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DeveloperBoard
+import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.RocketLaunch
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.Tune
@@ -53,6 +56,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -64,6 +68,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -79,11 +84,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.example.mangodisk.data.AppManagerRepository
 import com.example.mangodisk.data.DebloaterRepository
+import com.example.mangodisk.data.DnsPreset
+import com.example.mangodisk.data.DnsRepository
 import com.example.mangodisk.data.ElevatedExecutor
 import com.example.mangodisk.data.PrivilegeMode
 import com.example.mangodisk.data.RamOptimizerRepository
@@ -94,6 +104,7 @@ import com.example.mangodisk.data.ShizukuStatus
 import com.example.mangodisk.data.SystemMonitorRepository
 import com.example.mangodisk.data.ThemeMode
 import com.example.mangodisk.data.ThemeSettings
+import com.example.mangodisk.data.UpdaterRepository
 import com.example.mangodisk.storage.FormatUtils
 import com.example.mangodisk.storage.PermissionHelper
 import com.example.mangodisk.storage.StorageScanner
@@ -113,6 +124,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun ToolsScreen(
     initialSubTab: Int,
+    navToken: Int,
     scanner: StorageScanner,
     appRepo: AppManagerRepository,
     ramRepo: RamOptimizerRepository,
@@ -125,15 +137,20 @@ fun ToolsScreen(
     history: List<OperationRecord>,
     themeSettings: ThemeSettings,
     hasUsageAccess: Boolean,
+    updateReminderEnabled: Boolean,
+    dontShowUpdateAgain: Boolean,
     onUpdatePrivilegeMode: (PrivilegeMode) -> Unit,
     onUpdateTheme: (ThemeSettings) -> Unit,
+    onSetUpdateReminderEnabled: (Boolean) -> Unit,
+    onSetDontShowUpdateAgain: (Boolean) -> Unit,
+    onUpdateFound: (UpdaterRepository.UpdateCheckResult.UpdateAvailable) -> Unit,
     onRequestUsageAccess: () -> Unit,
     onShowMessage: (String) -> Unit,
     onClearHistory: suspend () -> Unit,
     onRecordOperation: suspend (String, String, Int, Long, Int) -> Unit
 ) {
-    var selectedTab by remember(initialSubTab) { mutableStateOf(initialSubTab) }
-    val tabs = listOf("Apps", "RAM", "Debloat", "Privacy", "Monitor", "Themes", "History", "Credits")
+    var selectedTab by remember(initialSubTab, navToken) { mutableStateOf(initialSubTab) }
+    val tabs = listOf("Apps", "RAM", "Debloat", "Privacy", "DNS", "Monitor", "Themes", "History", "Credits")
 
     Column(modifier = Modifier.fillMaxSize()) {
         ScrollableTabRow(
@@ -174,10 +191,28 @@ fun ToolsScreen(
                 onShowMessage = onShowMessage
             )
             3 -> PrivacyTab(scanner, onShowMessage, onClearHistory, onRecordOperation)
-            4 -> MonitorTab(monitorRepo)
-            5 -> ThemesTab(themeSettings, onUpdateTheme)
-            6 -> HistoryTab(history, onClearHistory, onShowMessage)
-            7 -> CreditsTab(onShowMessage)
+            4 -> DnsTab(
+                shizukuManager = shizukuManager,
+                rootManager = rootManager,
+                executor = executor,
+                privilegeMode = privilegeMode,
+                onUpdatePrivilegeMode = onUpdatePrivilegeMode,
+                onRecordOperation = onRecordOperation,
+                onShowMessage = onShowMessage
+            )
+            5 -> MonitorTab(monitorRepo)
+            6 -> ThemesTab(
+                settings = themeSettings,
+                updateReminderEnabled = updateReminderEnabled,
+                dontShowUpdateAgain = dontShowUpdateAgain,
+                onUpdateTheme = onUpdateTheme,
+                onSetUpdateReminderEnabled = onSetUpdateReminderEnabled,
+                onSetDontShowUpdateAgain = onSetDontShowUpdateAgain,
+                onUpdateFound = onUpdateFound,
+                onShowMessage = onShowMessage
+            )
+            7 -> HistoryTab(history, onClearHistory, onShowMessage)
+            8 -> CreditsTab(onShowMessage)
         }
     }
 }
@@ -1195,6 +1230,426 @@ private fun PrivacyActionCard(
 }
 
 @Composable
+private fun DnsTab(
+    shizukuManager: ShizukuManager,
+    rootManager: RootManager,
+    executor: ElevatedExecutor,
+    privilegeMode: PrivilegeMode,
+    onUpdatePrivilegeMode: (PrivilegeMode) -> Unit,
+    onRecordOperation: suspend (String, String, Int, Long, Int) -> Unit,
+    onShowMessage: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
+    val shizukuStatus by shizukuManager.status.collectAsState()
+    val rootStatus by rootManager.status.collectAsState()
+
+    var currentDns by remember { mutableStateOf(DnsRepository.readCurrentDns(context)) }
+    var customHostname by remember { mutableStateOf("") }
+    var isApplying by remember { mutableStateOf(false) }
+
+    val elevatedReady = executor.isReady(privilegeMode)
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                currentDns = DnsRepository.readCurrentDns(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    fun copyHostname(hostname: String, label: String) {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText(label, hostname))
+        onShowMessage("Copied $hostname — paste in Private DNS settings")
+    }
+
+    fun applyHostname(hostname: String, label: String) {
+        if (!currentDns.isPrivateDnsSupported) {
+            onShowMessage("Private DNS requires Android 9 or newer")
+            return
+        }
+        if (!DnsRepository.isValidHostname(hostname)) {
+            onShowMessage("Enter a valid DNS hostname (e.g., dns.adguard-dns.com)")
+            return
+        }
+        if (!elevatedReady) {
+            copyHostname(hostname, label)
+            DnsRepository.openNetworkSettings(context)
+            return
+        }
+        scope.launch {
+            isApplying = true
+            val res = executor.setPrivateDnsHostname(privilegeMode, hostname)
+            currentDns = DnsRepository.readCurrentDns(context)
+            isApplying = false
+            if (res.isSuccess) {
+                onRecordOperation("Set Private DNS: $label", "DNS", 1, 0L, 0)
+                onShowMessage("Private DNS set to $hostname")
+            } else {
+                onShowMessage(res.error.ifBlank { "Failed to apply Private DNS" })
+            }
+        }
+    }
+
+    fun resetDns() {
+        if (!currentDns.isPrivateDnsSupported) {
+            onShowMessage("Private DNS requires Android 9 or newer")
+            return
+        }
+        if (!elevatedReady) {
+            DnsRepository.openNetworkSettings(context)
+            onShowMessage("Set Private DNS to Automatic in Network settings")
+            return
+        }
+        scope.launch {
+            isApplying = true
+            val res = executor.resetPrivateDns(privilegeMode)
+            currentDns = DnsRepository.readCurrentDns(context)
+            isApplying = false
+            if (res.isSuccess) {
+                onRecordOperation("Reset Private DNS to Automatic", "DNS", 1, 0L, 0)
+                onShowMessage("Private DNS reset to Automatic")
+            } else {
+                onShowMessage(res.error.ifBlank { "Failed to reset Private DNS" })
+            }
+        }
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        // Current Private DNS status card
+        item {
+            GlassCard(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Outlined.Dns, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "Private DNS (Ad-Blocker)",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        IconButton(onClick = { currentDns = DnsRepository.readCurrentDns(context) }) {
+                            Icon(Icons.Outlined.Refresh, contentDescription = "Refresh DNS status")
+                        }
+                    }
+
+                    val activePreset = DnsRepository.presetByHostname(currentDns.specifier)
+                    val isAdGuardActive = currentDns.isCustomHostnameActive &&
+                        currentDns.specifier.equals(DnsRepository.DEFAULT_ADGUARD_HOSTNAME, ignoreCase = true)
+
+                    Surface(
+                        color = if (isAdGuardActive) {
+                            MangoPalette.Success.copy(alpha = 0.12f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Enable AdGuard DNS",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = DnsRepository.DEFAULT_ADGUARD_HOSTNAME +
+                                        if (isAdGuardActive) " · Active" else " · Default ad-blocker",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isAdGuardActive) MangoPalette.Success else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Switch(
+                                checked = isAdGuardActive,
+                                enabled = !isApplying && currentDns.isPrivateDnsSupported,
+                                onCheckedChange = { enable ->
+                                    if (enable) {
+                                        applyHostname(DnsRepository.DEFAULT_ADGUARD_HOSTNAME, "AdGuard DNS")
+                                    } else {
+                                        resetDns()
+                                    }
+                                }
+                            )
+                        }
+                    }
+
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        StatusPill(
+                            text = if (currentDns.isCustomHostnameActive) {
+                                activePreset?.name ?: "Custom DNS"
+                            } else {
+                                currentDns.displayLabel
+                            },
+                            color = when {
+                                currentDns.isCustomHostnameActive && (activePreset?.blocksAds == true || activePreset == null) -> MangoPalette.Success
+                                currentDns.isCustomHostnameActive -> MaterialTheme.colorScheme.primary
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                        if (currentDns.isCustomHostnameActive) {
+                            Text(
+                                text = currentDns.specifier.orEmpty(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    PrivilegeModeSelector(
+                        privilegeMode = privilegeMode,
+                        shizukuStatus = shizukuStatus,
+                        rootStatus = rootStatus,
+                        onSelect = onUpdatePrivilegeMode
+                    )
+                    val subtitleText = if (elevatedReady) {
+                        "Default: AdGuard DNS. Toggle above for one-tap enable/disable via ${privilegeMode.label}."
+                    } else {
+                        "Default: AdGuard DNS. Standard mode copies dns.adguard-dns.com and opens Network settings (paste under Private DNS). Enable Shizuku or Root for one-tap toggling."
+                    }
+                    Text(
+                        text = subtitleText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (elevatedReady) MangoPalette.Success else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = { DnsRepository.openNetworkSettings(context) },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Outlined.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("DNS Settings", maxLines = 1)
+                        }
+                        if (currentDns.isCustomHostnameActive) {
+                            OutlinedButton(
+                                onClick = ::resetDns,
+                                enabled = !isApplying,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Outlined.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Reset Auto", maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Recommendation summary
+        item {
+            GlassCard(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.Shield, contentDescription = null, tint = MangoPalette.Success)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Which DNS is better?",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Text(
+                        text = "• Best zero-setup ad blocker: AdGuard DNS (dns.adguard-dns.com)\n• Best customizable: NextDNS (create a free account & paste your hostname below)\n• Strongest privacy, no logs: Mullvad DNS (adblock.dns.mullvad.net)\n• Fast alternative: Control D (p2.freedns.controld.com)\n• Note: DNS blocks in-app banners, pop-ups & trackers, not YouTube/Instagram server-side ads. Switch back to Automatic temporarily on hotel/airport Wi-Fi login pages.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        // Custom / NextDNS input card
+        item {
+            GlassCard(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Custom Hostname (e.g. NextDNS)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        StatusPill("Best Custom", MaterialTheme.colorScheme.primary)
+                    }
+                    OutlinedTextField(
+                        value = customHostname,
+                        onValueChange = { customHostname = it },
+                        placeholder = { Text("abc123.dns.nextdns.io") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                val host = customHostname.trim()
+                                if (DnsRepository.isValidHostname(host)) {
+                                    copyHostname(host, "Custom DNS")
+                                } else {
+                                    onShowMessage("Enter a valid hostname first")
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Copy")
+                        }
+                        Button(
+                            onClick = { applyHostname(customHostname.trim(), "Custom DNS") },
+                            enabled = !isApplying && customHostname.isNotBlank(),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(if (elevatedReady) "Apply" else "Copy & Open")
+                        }
+                    }
+                }
+            }
+        }
+
+        // Provider presets
+        items(DnsRepository.presets, key = { it.id }) { preset ->
+            val isActive = currentDns.isCustomHostnameActive &&
+                currentDns.specifier.equals(preset.hostname, ignoreCase = true)
+            DnsPresetCard(
+                preset = preset,
+                isActive = isActive,
+                elevatedReady = elevatedReady,
+                isApplying = isApplying,
+                onCopy = { copyHostname(preset.hostname, preset.name) },
+                onApply = { applyHostname(preset.hostname, preset.name) }
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DnsPresetCard(
+    preset: DnsPreset,
+    isActive: Boolean,
+    elevatedReady: Boolean,
+    isApplying: Boolean,
+    onCopy: () -> Unit,
+    onApply: () -> Unit
+) {
+    GlassCard(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = preset.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f)
+                )
+                if (isActive) {
+                    StatusPill("Active", MangoPalette.Success)
+                } else {
+                    preset.badge?.let { badge ->
+                        StatusPill(badge.label, MaterialTheme.colorScheme.primary)
+                    }
+                }
+            }
+
+            Text(
+                text = preset.hostname,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.Medium
+            )
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                StatusPill(
+                    text = if (preset.blocksAds) "Ads Blocked" else "No Ad-Block",
+                    color = if (preset.blocksAds) MangoPalette.Success else MangoPalette.Warning
+                )
+                if (preset.blocksTrackers) {
+                    StatusPill("Trackers", MangoPalette.Success)
+                }
+                if (preset.blocksMalware) {
+                    StatusPill("Malware", MangoPalette.Info)
+                }
+                if (preset.blocksAdult) {
+                    StatusPill("Family Filter", Color(0xFF8B5CF6))
+                }
+            }
+
+            Text(
+                text = preset.summary,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = preset.bestFor,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Spacer(Modifier.height(2.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = onCopy,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Copy")
+                }
+                Button(
+                    onClick = onApply,
+                    enabled = !isApplying && !isActive,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        when {
+                            isActive -> "Active"
+                            elevatedReady -> "Apply"
+                            else -> "Copy & Open"
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun MonitorTab(monitorRepo: SystemMonitorRepository) {
     var snapshot by remember { mutableStateOf<SystemSnapshot?>(null) }
 
@@ -1331,9 +1786,18 @@ private fun MonitorMetricCard(
 @Composable
 private fun ThemesTab(
     settings: ThemeSettings,
-    onUpdateTheme: (ThemeSettings) -> Unit
+    updateReminderEnabled: Boolean,
+    dontShowUpdateAgain: Boolean,
+    onUpdateTheme: (ThemeSettings) -> Unit,
+    onSetUpdateReminderEnabled: (Boolean) -> Unit,
+    onSetDontShowUpdateAgain: (Boolean) -> Unit,
+    onUpdateFound: (UpdaterRepository.UpdateCheckResult.UpdateAvailable) -> Unit,
+    onShowMessage: (String) -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val supportsDynamic = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    var isCheckingUpdate by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -1473,6 +1937,90 @@ private fun ThemesTab(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            GlassCard(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = "App Updates (GitHub)",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Check for updates on startup",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = if (dontShowUpdateAgain) {
+                                    "Startup popup silenced via \"Don't remind me\""
+                                } else {
+                                    "Shows a note on launch when a newer GitHub release exists"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = updateReminderEnabled,
+                            onCheckedChange = { enabled ->
+                                onSetUpdateReminderEnabled(enabled)
+                                if (enabled && dontShowUpdateAgain) {
+                                    onSetDontShowUpdateAgain(false)
+                                }
+                            }
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                scope.launch {
+                                    isCheckingUpdate = true
+                                    when (val res = UpdaterRepository.checkForUpdate(context)) {
+                                        is UpdaterRepository.UpdateCheckResult.UpdateAvailable -> {
+                                            onUpdateFound(res)
+                                        }
+                                        is UpdaterRepository.UpdateCheckResult.UpToDate -> {
+                                            onShowMessage("You're up to date (v${res.currentVersion})")
+                                        }
+                                        UpdaterRepository.UpdateCheckResult.NoReleaseFound -> {
+                                            onShowMessage("No GitHub releases published yet")
+                                        }
+                                        is UpdaterRepository.UpdateCheckResult.Error -> {
+                                            onShowMessage("Update check failed: ${res.message}")
+                                        }
+                                    }
+                                    isCheckingUpdate = false
+                                }
+                            },
+                            enabled = !isCheckingUpdate,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (isCheckingUpdate) "Checking..." else "Check Now")
+                        }
+                        if (dontShowUpdateAgain) {
+                            TextButton(
+                                onClick = {
+                                    onSetDontShowUpdateAgain(false)
+                                    onSetUpdateReminderEnabled(true)
+                                    onShowMessage("Update reminders re-enabled")
+                                }
+                            ) {
+                                Text("Re-enable")
                             }
                         }
                     }
