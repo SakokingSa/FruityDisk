@@ -18,7 +18,7 @@ import java.io.InputStreamReader
 class ShizukuManager(private val context: Context) {
 
     companion object {
-        const val SHIZUKU_PACKAGE = "moe.shizuku.manager"
+        const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
         private const val REQUEST_CODE_SHIZUKU = 4201
     }
 
@@ -67,13 +67,15 @@ class ShizukuManager(private val context: Context) {
     }
 
     private fun computeStatus(): ShizukuStatus {
-        if (!isShizukuInstalled()) return ShizukuStatus.NOT_INSTALLED
+        // Check live binder FIRST so Shizuku (and compatible forks like Sui) always work
         val alive = runCatching { Shizuku.pingBinder() }.getOrDefault(false)
-        if (!alive) return ShizukuStatus.NOT_RUNNING
-        val granted = runCatching {
-            !Shizuku.isPreV11() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
-        }.getOrDefault(false)
-        return if (granted) ShizukuStatus.READY else ShizukuStatus.PERMISSION_REQUIRED
+        if (alive) {
+            val granted = runCatching {
+                !Shizuku.isPreV11() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
+            }.getOrDefault(false)
+            return if (granted) ShizukuStatus.READY else ShizukuStatus.PERMISSION_REQUIRED
+        }
+        return if (isShizukuInstalled()) ShizukuStatus.NOT_RUNNING else ShizukuStatus.NOT_INSTALLED
     }
 
     fun isShizukuInstalled(): Boolean {

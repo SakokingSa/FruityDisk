@@ -817,10 +817,10 @@ private fun DebloaterTab(
                                         shizukuManager.requestPermission()
                                     }
                                     ShizukuStatus.NOT_RUNNING -> {
-                                        onShowMessage("Start Shizuku via Wireless Debugging first")
+                                        onShowMessage("Shizuku is installed but not running — start it in Shizuku app first")
                                     }
                                     ShizukuStatus.NOT_INSTALLED -> {
-                                        shizukuManager.openShizukuOrDownload(context)
+                                        onShowMessage("Shizuku app not detected — tap Get Shizuku to install it")
                                     }
                                 }
                             },
@@ -1602,7 +1602,7 @@ private fun CreditsTab(onShowMessage: (String) -> Unit) {
                         color = MaterialTheme.colorScheme.primary
                     )
                     Text(
-                        text = "Version 2.2.0 · Android Storage Cleanup & Optimizer",
+                        text = "Version 2.2.1 · Android Storage Cleanup & Optimizer",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
