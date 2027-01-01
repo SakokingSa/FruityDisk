@@ -2150,7 +2150,7 @@ private fun CreditsTab(onShowMessage: (String) -> Unit) {
                         color = MaterialTheme.colorScheme.primary
                     )
                     Text(
-                        text = "Version 2.2.1 · Android Storage Cleanup & Optimizer",
+                        text = "Version 2.2.2 · Android Storage Cleanup & Optimizer",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
