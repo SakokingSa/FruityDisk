@@ -8,6 +8,7 @@ import android.os.Environment
 import android.os.StatFs
 import android.os.storage.StorageManager
 import android.provider.MediaStore
+import com.example.mangodisk.data.DebugLogger
 import com.example.mangodisk.storage.model.CategorySlice
 import com.example.mangodisk.storage.model.CleanupCategory
 import com.example.mangodisk.storage.model.CleanupItem
@@ -30,8 +31,7 @@ class StorageScanner(private val context: Context) {
         private const val DEBUG_TAG = "FruityDisk-Scanner"
 
         fun onLog(section: String, message: String) {
-            // DEBUG: write to Android log — removable before release
-            android.util.Log.d(DEBUG_TAG, "$section: $message")
+            DebugLogger.d(DEBUG_TAG, "$section: $message")
         }
     }
 
@@ -54,8 +54,8 @@ class StorageScanner(private val context: Context) {
                         return Triple(total, free.coerceAtMost(total), "StorageStats")
                     }
                 }
-            } catch (_: Exception) {
-                // Fall through to StatFs probes
+            } catch (e: Exception) {
+                DebugLogger.w(DEBUG_TAG, "readDiskStats StorageStatsManager failed: ${e.message}")
             }
         }
 
@@ -73,10 +73,11 @@ class StorageScanner(private val context: Context) {
                 val total = stat.blockCountLong * stat.blockSizeLong
                 val free = stat.availableBlocksLong * stat.blockSizeLong
                 if (total > 0L) {
+                    onLog("readDiskStats", "using $label (${dir.path}) total=$total free=$free")
                     return Triple(total, free.coerceIn(0L, total), label)
                 }
-            } catch (_: Exception) {
-                // Try next candidate
+            } catch (e: Exception) {
+                DebugLogger.w(DEBUG_TAG, "readDiskStats StatFs($label) failed: ${e.message}")
             }
         }
 
@@ -84,13 +85,13 @@ class StorageScanner(private val context: Context) {
         val f = runCatching { Environment.getDataDirectory() }.getOrNull() ?: context.filesDir
         val total = f.totalSpace
         val free = f.usableSpace.coerceIn(0L, total.coerceAtLeast(0L))
+        DebugLogger.w(DEBUG_TAG, "readDiskStats fell back to FileSpace (${f.path}) total=$total free=$free")
         return Triple(total, free, "FileSpace")
     }
 
     suspend fun getStorageOverview(): StorageOverview = withContext(Dispatchers.IO) {
+        val startMs = System.currentTimeMillis()
         val (total, free, source) = readDiskStats()
-        // DEBUG: log disk stats so we can troubleshoot scan size mismatches
-        onLog("getStorageOverview", "total=$total free=$free source=$source")
         val used = (total - free).coerceAtLeast(0L)
 
         val images = queryMediaSize(MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
@@ -102,6 +103,10 @@ class StorageScanner(private val context: Context) {
         )
         val known = images + videos + audio + downloads
         val appsAndOther = (used - known).coerceAtLeast(0L)
+        onLog(
+            "getStorageOverview",
+            "total=$total used=$used free=$free source=$source images=$images videos=$videos audio=$audio downloads=$downloads other=$appsAndOther (${System.currentTimeMillis() - startMs}ms)"
+        )
 
         val slices = buildList {
             if (appsAndOther > 0L) add(CategorySlice("Apps & System", appsAndOther, 0))
@@ -122,7 +127,10 @@ class StorageScanner(private val context: Context) {
     }
 
     suspend fun scanDeepCleanup(): List<CleanupItem> = withContext(Dispatchers.IO) {
+        val startMs = System.currentTimeMillis()
         val results = mutableListOf<CleanupItem>()
+        val root = rootStorage
+        onLog("scanDeepCleanup", "start root=${root.absolutePath} exists=${root.exists()} canRead=${root.canRead()} hasAllFiles=${PermissionHelper.hasStorageAccess(context)}")
 
         // 1. FruityDisk's own internal & external cache
         listOfNotNull(context.cacheDir, context.externalCacheDir).forEach { cache ->
@@ -141,8 +149,8 @@ class StorageScanner(private val context: Context) {
             }
         }
 
-        val root = rootStorage
         if (!root.exists() || !root.canRead()) {
+            DebugLogger.w(DEBUG_TAG, "scanDeepCleanup: root storage unreadable (${root.absolutePath}), returning ${results.size} app cache item(s)")
             return@withContext results.sortedByDescending { it.sizeBytes }
         }
 
@@ -276,19 +284,29 @@ class StorageScanner(private val context: Context) {
             }
         }
 
-        results.distinctBy { it.path }.sortedByDescending { it.sizeBytes }
+        val finalResults = results.distinctBy { it.path }.sortedByDescending { it.sizeBytes }
+        val totalBytes = finalResults.sumOf { it.sizeBytes }
+        onLog("scanDeepCleanup", "done items=${finalResults.size} totalBytes=$totalBytes (${System.currentTimeMillis() - startMs}ms)")
+        finalResults
     }
 
     suspend fun scanLargeFiles(minSizeBytes: Long = 20L * 1024L * 1024L): List<FileEntry> =
         withContext(Dispatchers.IO) {
+            val startMs = System.currentTimeMillis()
             val files = mutableListOf<FileEntry>()
             val root = rootStorage
-            if (!root.exists() || !root.canRead()) return@withContext files
+            onLog("scanLargeFiles", "start minSize=$minSizeBytes root=${root.absolutePath} exists=${root.exists()} canRead=${root.canRead()}")
+            if (!root.exists() || !root.canRead()) {
+                DebugLogger.w(DEBUG_TAG, "scanLargeFiles: root unreadable (${root.absolutePath})")
+                return@withContext files
+            }
 
+            var visited = 0
             walkSafe(root, maxDepth = 7) { f ->
                 val rel = f.absolutePath.removePrefix(root.absolutePath)
                 if (rel.startsWith("/Android/data") || rel.startsWith("/Android/obb")) return@walkSafe false
                 if (f.isFile) {
+                    visited++
                     val size = f.length()
                     if (size >= minSizeBytes) {
                         files.add(
@@ -304,19 +322,28 @@ class StorageScanner(private val context: Context) {
                 }
                 true
             }
-            files.sortedByDescending { it.sizeBytes }.take(300)
+            val result = files.sortedByDescending { it.sizeBytes }.take(300)
+            onLog("scanLargeFiles", "done visited=$visited matched=${files.size} returned=${result.size} (${System.currentTimeMillis() - startMs}ms)")
+            result
         }
 
     suspend fun scanDuplicateFiles(minSizeBytes: Long = 100L * 1024L): List<DuplicateGroup> =
         withContext(Dispatchers.IO) {
+            val startMs = System.currentTimeMillis()
             val root = rootStorage
-            if (!root.exists() || !root.canRead()) return@withContext emptyList()
+            onLog("scanDuplicateFiles", "start minSize=$minSizeBytes root=${root.absolutePath} exists=${root.exists()} canRead=${root.canRead()}")
+            if (!root.exists() || !root.canRead()) {
+                DebugLogger.w(DEBUG_TAG, "scanDuplicateFiles: root unreadable (${root.absolutePath})")
+                return@withContext emptyList()
+            }
 
+            var visited = 0
             val bySize = mutableMapOf<Long, MutableList<FileEntry>>()
             walkSafe(root, maxDepth = 7) { f ->
                 val rel = f.absolutePath.removePrefix(root.absolutePath)
                 if (rel.startsWith("/Android/data") || rel.startsWith("/Android/obb")) return@walkSafe false
                 if (f.isFile) {
+                    visited++
                     val size = f.length()
                     if (size >= minSizeBytes) {
                         bySize.getOrPut(size) { mutableListOf() }.add(
@@ -333,8 +360,9 @@ class StorageScanner(private val context: Context) {
                 true
             }
 
+            val sizeCollisions = bySize.values.filter { it.size > 1 }
             val groups = mutableListOf<DuplicateGroup>()
-            bySize.values.filter { it.size > 1 }.forEach { sameSizeFiles ->
+            sizeCollisions.forEach { sameSizeFiles ->
                 val byPartial = sameSizeFiles.groupBy { entry ->
                     computeSha256(File(entry.path), maxBytes = 64L * 1024L)
                 }.filterKeys { it != null }
@@ -358,16 +386,26 @@ class StorageScanner(private val context: Context) {
                 }
             }
 
-            groups.sortedByDescending { it.wastedBytes }
+            val result = groups.sortedByDescending { it.wastedBytes }
+            onLog("scanDuplicateFiles", "done visited=$visited sizeCollisions=${sizeCollisions.size} groups=${result.size} wastedBytes=${result.sumOf { it.wastedBytes }} (${System.currentTimeMillis() - startMs}ms)")
+            result
         }
 
     suspend fun analyzeDirectory(dirPath: String): List<FolderAnalysisNode> =
         withContext(Dispatchers.IO) {
+            val startMs = System.currentTimeMillis()
             val dir = File(dirPath)
-            if (!dir.exists() || !dir.isDirectory || !dir.canRead()) return@withContext emptyList()
+            if (!dir.exists() || !dir.isDirectory || !dir.canRead()) {
+                DebugLogger.w(DEBUG_TAG, "analyzeDirectory unreadable path=$dirPath exists=${dir.exists()} isDir=${dir.isDirectory} canRead=${dir.canRead()}")
+                return@withContext emptyList()
+            }
 
-            val children = dir.listFiles() ?: return@withContext emptyList()
-            children.map { child ->
+            val children = dir.listFiles()
+            if (children == null) {
+                DebugLogger.w(DEBUG_TAG, "analyzeDirectory listFiles() returned null for $dirPath")
+                return@withContext emptyList()
+            }
+            val nodes = children.map { child ->
                 if (child.isDirectory) {
                     FolderAnalysisNode(
                         path = child.absolutePath,
@@ -386,6 +424,8 @@ class StorageScanner(private val context: Context) {
                     )
                 }
             }.sortedByDescending { it.sizeBytes }
+            onLog("analyzeDirectory", "path=$dirPath children=${nodes.size} totalBytes=${nodes.sumOf { it.sizeBytes }} (${System.currentTimeMillis() - startMs}ms)")
+            nodes
         }
 
     suspend fun deletePaths(
@@ -433,6 +473,11 @@ class StorageScanner(private val context: Context) {
                 )
             )
         }
+        if (failed.isNotEmpty()) {
+            DebugLogger.w(DEBUG_TAG, "deletePaths: deleted=$deletedCount failed=${failed.size} freed=$freedBytes firstFailed=${failed.first()}")
+        } else {
+            onLog("deletePaths", "deleted=$deletedCount failed=0 freed=$freedBytes")
+        }
         DeleteReport(deletedCount, freedBytes, failed)
     }
 
@@ -451,23 +496,28 @@ class StorageScanner(private val context: Context) {
                 }
             }
         }
+        onLog("clearAppCache", "freed=$freed")
         freed
     }
 
     private fun queryMediaSize(uri: Uri): Long {
         return try {
             var total = 0L
+            var rows = 0
             val projection = arrayOf(MediaStore.MediaColumns.SIZE)
             context.contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
                 val idx = cursor.getColumnIndex(MediaStore.MediaColumns.SIZE)
                 if (idx >= 0) {
                     while (cursor.moveToNext()) {
+                        rows++
                         total += cursor.getLong(idx).coerceAtLeast(0L)
                     }
                 }
             }
+            onLog("queryMediaSize", "uri=${uri.lastPathSegment} rows=$rows total=$total")
             total
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            DebugLogger.e(DEBUG_TAG, "queryMediaSize failed for $uri", e)
             0L
         }
     }
@@ -526,7 +576,7 @@ class StorageScanner(private val context: Context) {
             }
             digest.digest().joinToString("") { "%02x".format(it) }
         } catch (e: Exception) {
-            android.util.Log.e("StorageScanner", "SHA-256 hash failed for ${file.absolutePath}", e)
+            DebugLogger.e(DEBUG_TAG, "SHA-256 hash failed for ${file.absolutePath}", e)
             null
         }
     }

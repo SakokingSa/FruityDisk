@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.Home
@@ -54,6 +55,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.example.mangodisk.data.AppManagerRepository
 import com.example.mangodisk.data.DebloaterRepository
+import com.example.mangodisk.data.DebugLogger
 import com.example.mangodisk.data.ElevatedExecutor
 import com.example.mangodisk.data.HistoryStore
 import com.example.mangodisk.data.PrivilegeMode
@@ -102,6 +104,11 @@ class MainActivity : ComponentActivity() {
             var privilegeMode by remember { mutableStateOf(privilegePrefs.loadMode()) }
             var updateReminderEnabled by remember { mutableStateOf(privilegePrefs.loadUpdateReminderEnabled()) }
             var dontShowUpdateAgain by remember { mutableStateOf(privilegePrefs.loadDontShowUpdateAgain()) }
+            var debugLoggingEnabled by remember {
+                mutableStateOf(privilegePrefs.loadDebugLoggingEnabled()).also {
+                    DebugLogger.setEnabled(it.value)
+                }
+            }
 
             MangoDiskTheme(settings = themeSettings) {
                 FruityDiskRoot(
@@ -118,6 +125,7 @@ class MainActivity : ComponentActivity() {
                     themeSettings = themeSettings,
                     updateReminderEnabled = updateReminderEnabled,
                     dontShowUpdateAgain = dontShowUpdateAgain,
+                    debugLoggingEnabled = debugLoggingEnabled,
                     onUpdatePrivilegeMode = { next ->
                         privilegeMode = next
                         privilegePrefs.saveMode(next)
@@ -133,6 +141,11 @@ class MainActivity : ComponentActivity() {
                     onSetDontShowUpdateAgain = { silenced ->
                         dontShowUpdateAgain = silenced
                         privilegePrefs.saveDontShowUpdateAgain(silenced)
+                    },
+                    onSetDebugLoggingEnabled = { enabled ->
+                        debugLoggingEnabled = enabled
+                        DebugLogger.setEnabled(enabled)
+                        privilegePrefs.saveDebugLoggingEnabled(enabled)
                     }
                 )
             }
@@ -163,10 +176,12 @@ private fun FruityDiskRoot(
     themeSettings: ThemeSettings,
     updateReminderEnabled: Boolean,
     dontShowUpdateAgain: Boolean,
+    debugLoggingEnabled: Boolean,
     onUpdatePrivilegeMode: (PrivilegeMode) -> Unit,
     onUpdateTheme: (ThemeSettings) -> Unit,
     onSetUpdateReminderEnabled: (Boolean) -> Unit,
-    onSetDontShowUpdateAgain: (Boolean) -> Unit
+    onSetDontShowUpdateAgain: (Boolean) -> Unit,
+    onSetDebugLoggingEnabled: (Boolean) -> Unit
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -227,6 +242,11 @@ private fun FruityDiskRoot(
     }
 
     LaunchedEffect(Unit) {
+        DebugLogger.i(
+            "App",
+            "Started v${UpdaterRepository.getCurrentVersionName(context)} " +
+                "sdk=${Build.VERSION.SDK_INT} storageAccess=$hasStorageAccess usageAccess=$hasUsageAccess"
+        )
         history = historyStore.load()
         refreshOverview()
         if (updateReminderEnabled && !dontShowUpdateAgain) {
@@ -322,6 +342,9 @@ private fun FruityDiskRoot(
                         )
                     },
                     actions = {
+                        IconButton(onClick = { toolsSubTab = 9; toolsNavToken++; currentTab = 3 }) {
+                            Icon(Icons.Outlined.BugReport, contentDescription = "Debug Logs")
+                        }
                         IconButton(onClick = { toolsSubTab = 6; toolsNavToken++; currentTab = 3 }) {
                             Icon(Icons.Outlined.Palette, contentDescription = "Themes & Glass")
                         }
@@ -413,10 +436,12 @@ private fun FruityDiskRoot(
                         hasUsageAccess = hasUsageAccess,
                         updateReminderEnabled = updateReminderEnabled,
                         dontShowUpdateAgain = dontShowUpdateAgain,
+                        debugLoggingEnabled = debugLoggingEnabled,
                         onUpdatePrivilegeMode = onUpdatePrivilegeMode,
                         onUpdateTheme = onUpdateTheme,
                         onSetUpdateReminderEnabled = onSetUpdateReminderEnabled,
                         onSetDontShowUpdateAgain = onSetDontShowUpdateAgain,
+                        onSetDebugLoggingEnabled = onSetDebugLoggingEnabled,
                         onUpdateFound = { availableUpdate = it },
                         onRequestUsageAccess = {
                             context.startActivity(PermissionHelper.createUsageAccessIntent())

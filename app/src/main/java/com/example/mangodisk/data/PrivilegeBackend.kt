@@ -63,9 +63,17 @@ class PrivilegePreferences(context: Context) {
         prefs.edit().putBoolean(KEY_DONT_SHOW_UPDATE_AGAIN, enabled).apply()
     }
 
+    fun loadDebugLoggingEnabled(): Boolean =
+        prefs.getBoolean(KEY_DEBUG_LOGGING_ENABLED, true)
+
+    fun saveDebugLoggingEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_DEBUG_LOGGING_ENABLED, enabled).apply()
+    }
+
     companion object {
         private const val KEY_SHOW_UPDATE_REMINDER = "show_update_reminder"
         private const val KEY_DONT_SHOW_UPDATE_AGAIN = "dont_show_update_again"
+        private const val KEY_DEBUG_LOGGING_ENABLED = "debug_logging_enabled"
     }
 }
 

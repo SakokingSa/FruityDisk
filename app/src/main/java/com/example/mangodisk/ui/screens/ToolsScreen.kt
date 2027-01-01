@@ -46,6 +46,7 @@ import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.RocketLaunch
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.Terminal
@@ -85,6 +86,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -92,9 +94,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.example.mangodisk.data.AppManagerRepository
 import com.example.mangodisk.data.DebloaterRepository
+import com.example.mangodisk.data.DebugLogger
 import com.example.mangodisk.data.DnsPreset
 import com.example.mangodisk.data.DnsRepository
 import com.example.mangodisk.data.ElevatedExecutor
+import com.example.mangodisk.data.LogLevel
 import com.example.mangodisk.data.PrivilegeMode
 import com.example.mangodisk.data.RamOptimizerRepository
 import com.example.mangodisk.data.RootManager
@@ -139,10 +143,12 @@ fun ToolsScreen(
     hasUsageAccess: Boolean,
     updateReminderEnabled: Boolean,
     dontShowUpdateAgain: Boolean,
+    debugLoggingEnabled: Boolean,
     onUpdatePrivilegeMode: (PrivilegeMode) -> Unit,
     onUpdateTheme: (ThemeSettings) -> Unit,
     onSetUpdateReminderEnabled: (Boolean) -> Unit,
     onSetDontShowUpdateAgain: (Boolean) -> Unit,
+    onSetDebugLoggingEnabled: (Boolean) -> Unit,
     onUpdateFound: (UpdaterRepository.UpdateCheckResult.UpdateAvailable) -> Unit,
     onRequestUsageAccess: () -> Unit,
     onShowMessage: (String) -> Unit,
@@ -150,7 +156,7 @@ fun ToolsScreen(
     onRecordOperation: suspend (String, String, Int, Long, Int) -> Unit
 ) {
     var selectedTab by remember(initialSubTab, navToken) { mutableStateOf(initialSubTab) }
-    val tabs = listOf("Apps", "RAM", "Debloat", "Privacy", "DNS", "Monitor", "Themes", "History", "Credits")
+    val tabs = listOf("Apps", "RAM", "Debloat", "Privacy", "DNS", "Monitor", "Themes", "History", "Credits", "Logs")
 
     Column(modifier = Modifier.fillMaxSize()) {
         ScrollableTabRow(
@@ -213,6 +219,11 @@ fun ToolsScreen(
             )
             7 -> HistoryTab(history, onClearHistory, onShowMessage)
             8 -> CreditsTab(onShowMessage)
+            9 -> LogsTab(
+                debugLoggingEnabled = debugLoggingEnabled,
+                onSetDebugLoggingEnabled = onSetDebugLoggingEnabled,
+                onShowMessage = onShowMessage
+            )
         }
     }
 }
@@ -2150,7 +2161,7 @@ private fun CreditsTab(onShowMessage: (String) -> Unit) {
                         color = MaterialTheme.colorScheme.primary
                     )
                     Text(
-                        text = "Version 2.2.2 · Android Storage Cleanup & Optimizer",
+                        text = "Version 2.2.3 · Android Storage Cleanup & Optimizer",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -2259,6 +2270,193 @@ private fun CreditsTab(onShowMessage: (String) -> Unit) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 4.dp)
             )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LogsTab(
+    debugLoggingEnabled: Boolean,
+    onSetDebugLoggingEnabled: (Boolean) -> Unit,
+    onShowMessage: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val allEntries by DebugLogger.entries.collectAsState()
+    var levelFilter by remember { mutableStateOf<LogLevel?>(null) }
+    var query by remember { mutableStateOf("") }
+
+    val filtered = remember(allEntries, levelFilter, query) {
+        allEntries.asReversed().filter { entry ->
+            val levelOk = levelFilter == null || entry.level == levelFilter
+            val queryOk = query.isBlank() ||
+                entry.tag.contains(query, ignoreCase = true) ||
+                entry.message.contains(query, ignoreCase = true)
+            levelOk && queryOk
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        GlassCard(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            shape = RoundedCornerShape(14.dp)
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "In-App Debug Logger",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "${filtered.size} shown · ${allEntries.size} recorded (max 600)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = debugLoggingEnabled,
+                        onCheckedChange = { enabled ->
+                            onSetDebugLoggingEnabled(enabled)
+                            onShowMessage(if (enabled) "Debug logging enabled" else "Debug logging paused")
+                        }
+                    )
+                }
+
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text("Filter by tag or message...") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    FilterChip(
+                        selected = levelFilter == null,
+                        onClick = { levelFilter = null },
+                        label = { Text("All") }
+                    )
+                    LogLevel.entries.forEach { lvl ->
+                        FilterChip(
+                            selected = levelFilter == lvl,
+                            onClick = { levelFilter = if (levelFilter == lvl) null else lvl },
+                            label = { Text(lvl.short) }
+                        )
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            val report = DebugLogger.formatReport(context, filtered.asReversed())
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(ClipData.newPlainText("FruityDisk Debug Log", report))
+                            onShowMessage("Copied diagnostic log report")
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Copy", maxLines = 1)
+                    }
+                    Button(
+                        onClick = {
+                            val ok = DebugLogger.shareLogFile(context, filtered.asReversed())
+                            if (!ok) onShowMessage("Unable to share debug log file")
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Share", maxLines = 1)
+                    }
+                    TextButton(
+                        onClick = {
+                            DebugLogger.clear()
+                            onShowMessage("Logs cleared")
+                        },
+                        enabled = allEntries.isNotEmpty()
+                    ) {
+                        Text("Clear")
+                    }
+                }
+            }
+        }
+
+        if (filtered.isEmpty()) {
+            EmptyStateView(
+                title = "No logs yet",
+                subtitle = if (debugLoggingEnabled) {
+                    "Run a storage scan or check for updates to capture live diagnostic logs."
+                } else {
+                    "Debug logging is paused. Turn the switch on above to start capturing logs."
+                },
+                modifier = Modifier.weight(1f)
+            )
+        } else {
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                items(filtered, key = { it.id }) { entry ->
+                    val badgeColor = when (entry.level) {
+                        LogLevel.DEBUG -> MaterialTheme.colorScheme.onSurfaceVariant
+                        LogLevel.INFO -> MaterialTheme.colorScheme.primary
+                        LogLevel.WARN -> MangoPalette.Warning
+                        LogLevel.ERROR -> MangoPalette.Danger
+                    }
+                    GlassCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                StatusPill(entry.level.short, badgeColor)
+                                Text(
+                                    text = DebugLogger.formatTimestamp(entry.timestampMs),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = entry.tag,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = badgeColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Text(
+                                text = entry.message,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = FontFamily.Monospace,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

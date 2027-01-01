@@ -77,6 +77,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
+import com.example.mangodisk.data.DebugLogger
 import com.example.mangodisk.storage.FormatUtils
 import com.example.mangodisk.ui.theme.MangoPalette
 import kotlinx.coroutines.Dispatchers
@@ -214,13 +215,13 @@ private fun decodeVideoThumbnail(path: String, maxDimPx: Int): Bitmap? {
             frame
         }
     } catch (e: Exception) {
-        android.util.Log.e("MediaPreview", "Failed to decode video thumbnail", e)
+        DebugLogger.e("MediaPreview", "Failed to decode video thumbnail", e)
         null
     } finally {
         try {
             retriever.release()
         } catch (e: Exception) {
-            android.util.Log.e("MediaPreview", "Failed to release MediaMetadataRetriever", e)
+            DebugLogger.e("MediaPreview", "Failed to release MediaMetadataRetriever", e)
         }
     }
 }
@@ -240,13 +241,13 @@ private fun readVideoMeta(path: String): VideoMeta? {
         val height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
         VideoMeta(durationMs = duration, width = width, height = height)
     } catch (e: Exception) {
-        android.util.Log.e("MediaPreview", "Failed to read video meta", e)
+        DebugLogger.e("MediaPreview", "Failed to read video meta", e)
         null
     } finally {
         try {
             retriever.release()
         } catch (e: Exception) {
-            android.util.Log.e("MediaPreview", "Failed to release MediaMetadataRetriever", e)
+            DebugLogger.e("MediaPreview", "Failed to release MediaMetadataRetriever", e)
         }
     }
 }

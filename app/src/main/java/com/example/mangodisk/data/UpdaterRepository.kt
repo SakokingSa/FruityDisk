@@ -2,7 +2,6 @@ package com.example.mangodisk.data
 
 import android.content.Context
 import android.os.Build
-import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -52,6 +51,7 @@ object UpdaterRepository {
 
     suspend fun checkForUpdate(context: Context): UpdateCheckResult = withContext(Dispatchers.IO) {
         val currentVersion = getCurrentVersionName(context)
+        DebugLogger.i(TAG, "Checking GitHub releases for $GITHUB_REPO (current=v$currentVersion)")
         var connection: HttpURLConnection? = null
         try {
             connection = (URL(GITHUB_API).openConnection() as HttpURLConnection).apply {
@@ -63,10 +63,12 @@ object UpdaterRepository {
             }
 
             val code = connection.responseCode
+            DebugLogger.d(TAG, "GitHub API response HTTP $code")
             if (code == HttpURLConnection.HTTP_NOT_FOUND) {
                 return@withContext UpdateCheckResult.NoReleaseFound
             }
             if (code !in 200..299) {
+                DebugLogger.w(TAG, "Unexpected GitHub HTTP status: $code")
                 return@withContext UpdateCheckResult.Error("GitHub returned HTTP $code")
             }
 
@@ -84,12 +86,14 @@ object UpdaterRepository {
             )
 
             if (isNewerVersion(latestTag = tagName, currentVersion = currentVersion)) {
+                DebugLogger.i(TAG, "Update available: $tagName > v$currentVersion")
                 UpdateCheckResult.UpdateAvailable(release, currentVersion)
             } else {
+                DebugLogger.i(TAG, "Up to date (latest=$tagName, current=v$currentVersion)")
                 UpdateCheckResult.UpToDate(currentVersion, tagName)
             }
         } catch (e: Exception) {
-            Log.w(TAG, "Failed to check GitHub release: ${e.message}")
+            DebugLogger.w(TAG, "Failed to check GitHub release: ${e.message}")
             UpdateCheckResult.Error(e.message ?: "Network error")
         } finally {
             connection?.disconnect()
